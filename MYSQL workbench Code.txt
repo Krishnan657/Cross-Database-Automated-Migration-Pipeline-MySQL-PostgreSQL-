@@ -1,0 +1,88 @@
+MYSQL workbench Code
+
+
+-- 0) Use the database (create if not present)
+CREATE DATABASE IF NOT EXISTS source_db;
+USE source_db;
+
+-- 1) Make re-runs safe: drop procedures if they already exist
+DROP PROCEDURE IF EXISTS create_tables;
+DROP PROCEDURE IF EXISTS insert_data;
+
+-- 2) Create procedure to generate 100 tables
+DELIMITER $$
+
+CREATE PROCEDURE create_tables()
+BEGIN
+  DECLARE i INT DEFAULT 1;
+  WHILE i <= 100 DO
+    SET @sql = CONCAT(
+      'CREATE TABLE IF NOT EXISTS table_', i, ' (',
+      '  id INT PRIMARY KEY,',
+      '  name VARCHAR(50),',
+      '  amount DECIMAL(10,2),',
+      '  created_at DATE',
+      ');'
+    );
+    PREPARE stmt FROM @sql;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+
+    SET i = i + 1;
+  END WHILE;
+END $$
+DELIMITER ;
+
+-- 3) Execute table creation
+CALL create_tables();
+
+-- 4) Create procedure to insert 4 rows into each table
+--    NOTE: On re-runs this will duplicate PKs unless we TRUNCATE first.
+DELIMITER $$
+
+CREATE PROCEDURE insert_data(IN do_truncate TINYINT)
+BEGIN
+  DECLARE i INT DEFAULT 1;
+  WHILE i <= 100 DO
+
+    IF do_truncate = 1 THEN
+      SET @tr = CONCAT('TRUNCATE TABLE table_', i);
+      PREPARE t FROM @tr;
+      EXECUTE t;
+      DEALLOCATE PREPARE t;
+    END IF;
+
+    SET @sql = CONCAT(
+      'INSERT INTO table_', i, ' (id, name, amount, created_at) VALUES ',
+      '(1, ''A'', 100.00, ''2024-01-01''),',
+      '(2, ''B'', 200.00, ''2024-01-02''),',
+      '(3, ''C'', 300.00, ''2024-01-03''),',
+      '(4, ''D'', 400.00, ''2024-01-04'');'
+    );
+    PREPARE stmt FROM @sql;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+
+    SET i = i + 1;
+  END WHILE;
+END $$
+DELIMITER ;
+
+-- 5) Execute insert (use 1 to truncate then insert; use 0 to try insert without truncating)
+CALL insert_data(1);
+
+-- 6) Quick checks
+SELECT COUNT(*) AS tables_created
+FROM information_schema.tables
+WHERE table_schema = 'source_db' AND table_name LIKE 'table_%';
+
+SELECT COUNT(*) AS rows_in_table_1 FROM source_db.table_1;  -- expect 4
+
+-- 7) Least-privilege user for migration (safe if run multiple times)
+--    MySQL 8+: CREATE USER IF NOT EXISTS works. If your version doesn't support it,
+--    first run: DROP USER IF EXISTS 'migrator'@'localhost';
+CREATE USER IF NOT EXISTS 'migrator'@'localhost' IDENTIFIED BY 'StrongPass#2026';
+GRANT SELECT ON source_db.* TO 'migrator'@'localhost';
+FLUSH PRIVILEGES;
+
+
